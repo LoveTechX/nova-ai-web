@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from 'react';
+import { createContext, useContext, useState, useCallback, useRef } from 'react';
 import { chatApi, conversationsApi } from '../utils/api';
 
 const ChatContext = createContext();
@@ -10,6 +10,16 @@ export function ChatProvider({ children }) {
     const [isLoading, setIsLoading] = useState(false);
     const [isStreaming, setIsStreaming] = useState(false);
     const [error, setError] = useState(null);
+    const streamAbortControllerRef = useRef(null);
+
+    const isAbortError = (err) => err?.name === 'AbortError' || err?.name === 'CanceledError';
+
+    const cancelStreaming = useCallback(() => {
+        if (streamAbortControllerRef.current) {
+            streamAbortControllerRef.current.abort();
+            streamAbortControllerRef.current = null;
+        }
+    }, []);
 
     // Fetch all conversations
     const fetchConversations = useCallback(async () => {
@@ -94,11 +104,15 @@ export function ChatProvider({ children }) {
 
             setMessages(prev => [...prev, userMessage, assistantMessage]);
 
+            const abortController = new AbortController();
+            streamAbortControllerRef.current = abortController;
+
             await chatApi.streamMessage({
                 message,
                 conversationId: currentConversation?.id,
                 provider: options.provider,
                 model: options.model,
+                signal: abortController.signal,
                 onChunk: (chunk) => {
                     setMessages((prev) => prev.map((msg) => {
                         if (msg.id !== assistantMessageId) {
@@ -137,19 +151,38 @@ export function ChatProvider({ children }) {
                         }));
                         fetchConversations();
                     }
+
+                    streamAbortControllerRef.current = null;
                 },
-                onError: (streamError) => {
-                    throw streamError;
-                }
+                onError: () => { }
             });
 
         } catch (err) {
+            if (isAbortError(err)) {
+                setMessages((prev) => prev.map((msg) => {
+                    if (msg.id !== assistantMessageId) {
+                        return msg;
+                    }
+
+                    return {
+                        ...msg,
+                        metadata: {
+                            ...(msg.metadata || {}),
+                            streaming: false,
+                            cancelled: true
+                        }
+                    };
+                }));
+                return;
+            }
+
             setError(err.message);
             console.error('Error sending message:', err);
             // Remove optimistic user + assistant messages on error
             setMessages(prev => prev.slice(0, -2));
             throw err;
         } finally {
+            streamAbortControllerRef.current = null;
             setIsStreaming(false);
             setIsLoading(false);
         }
@@ -183,6 +216,7 @@ export function ChatProvider({ children }) {
         createConversation,
         selectConversation,
         sendMessage,
+        cancelStreaming,
         deleteConversation
     };
 

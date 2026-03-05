@@ -64,7 +64,7 @@ export const chatApi = {
     /**
      * Stream a message (for future implementation)
      */
-    streamMessage: async ({ message, conversationId, provider, model, onChunk, onComplete, onError }) => {
+    streamMessage: async ({ message, conversationId, provider, model, signal, onChunk, onComplete, onError }) => {
         try {
             const token = localStorage.getItem('authToken');
             const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
@@ -73,6 +73,7 @@ export const chatApi = {
                     'Content-Type': 'application/json',
                     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
                 },
+                signal,
                 body: JSON.stringify({
                     message,
                     conversationId,

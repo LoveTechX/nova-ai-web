@@ -2,6 +2,7 @@ import express from 'express';
 import { sendChatMessage, streamChatMessage } from '../services/aiService.js';
 import { validateChatRequest } from '../middleware/validation.js';
 import { authenticate } from '../middleware/auth.js';
+import { checkUsageLimit } from '../middleware/usage.js';
 
 const router = express.Router();
 
@@ -9,7 +10,7 @@ const router = express.Router();
  * POST /api/chat
  * Send a message to the AI and get a response
  */
-router.post('/', authenticate, validateChatRequest, async (req, res) => {
+router.post('/', authenticate, validateChatRequest, checkUsageLimit, async (req, res) => {
     try {
         const { message, conversationId, provider, model } = req.body;
 
@@ -41,9 +42,21 @@ router.post('/', authenticate, validateChatRequest, async (req, res) => {
  * POST /api/chat/stream
  * Stream AI response token-by-token using SSE
  */
-router.post('/stream', authenticate, validateChatRequest, async (req, res) => {
+router.post('/stream', authenticate, validateChatRequest, checkUsageLimit, async (req, res) => {
     try {
         const { message, conversationId, provider, model } = req.body;
+        const abortController = new AbortController();
+
+        const handleClientDisconnect = () => {
+            if (!res.writableEnded) {
+                abortController.abort();
+            }
+        };
+        req.on('close', handleClientDisconnect);
+
+        const cleanup = () => {
+            req.off('close', handleClientDisconnect);
+        };
 
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -61,14 +74,25 @@ router.post('/stream', authenticate, validateChatRequest, async (req, res) => {
             provider,
             model,
             userId: req.userId,
+            abortSignal: abortController.signal,
             onChunk: (chunk) => sendEvent({ type: 'chunk', ...chunk }),
             onComplete: (fullResponse) => {
+                cleanup();
                 sendEvent({ type: 'done', data: fullResponse });
                 res.end();
             },
+            onCancelled: () => {
+                cleanup();
+                if (!res.writableEnded) {
+                    res.end();
+                }
+            },
             onError: (streamError) => {
-                sendEvent({ type: 'error', error: streamError.message || 'Streaming failed' });
-                res.end();
+                cleanup();
+                if (!res.writableEnded) {
+                    sendEvent({ type: 'error', error: streamError.message || 'Streaming failed' });
+                    res.end();
+                }
             }
         });
     } catch (error) {

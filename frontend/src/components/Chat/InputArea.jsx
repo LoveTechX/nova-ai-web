@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import LoadingDots from '../Common/LoadingDots';
 
-function InputArea({ onSendMessage, isLoading, disabled }) {
+function InputArea({ onSendMessage, onStopGenerating, isLoading, isStreaming = false, disabled }) {
     const [message, setMessage] = useState('');
 
     const handleSubmit = (e) => {
@@ -27,18 +27,22 @@ function InputArea({ onSendMessage, isLoading, disabled }) {
                         value={message}
                         onChange={(e) => setMessage(e.target.value)}
                         onKeyDown={handleKeyDown}
-                        placeholder={disabled ? "Create a new conversation to start chatting..." : "Type your message... (Shift+Enter for new line)"}
+                        placeholder={disabled ? 'Create a new conversation to start chatting...' : 'Type your message... (Shift+Enter for new line)'}
                         disabled={disabled || isLoading}
                         rows={1}
                         className="flex-1 px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed"
                         style={{ minHeight: '42px', maxHeight: '200px' }}
                     />
                     <button
-                        type="submit"
-                        disabled={!message.trim() || isLoading || disabled}
-                        className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-semibold"
+                        type={isStreaming ? 'button' : 'submit'}
+                        onClick={isStreaming ? onStopGenerating : undefined}
+                        disabled={isStreaming ? false : (!message.trim() || isLoading || disabled)}
+                        className={`px-6 py-2 text-white rounded-lg transition-colors font-semibold ${isStreaming
+                                ? 'bg-red-600 hover:bg-red-700'
+                                : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed'
+                            }`}
                     >
-                        {isLoading ? <LoadingDots /> : 'Send'}
+                        {isStreaming ? 'Stop generating' : (isLoading ? <LoadingDots /> : 'Send')}
                     </button>
                 </div>
             </form>

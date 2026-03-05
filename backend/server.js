@@ -5,6 +5,7 @@ import bodyParser from 'body-parser';
 import chatRoutes from './routes/chat.js';
 import conversationRoutes from './routes/conversations.js';
 import authRoutes from './routes/auth.js';
+import billingRoutes from './routes/billing.js';
 import prisma from './lib/prisma.js';
 
 dotenv.config();
@@ -35,6 +36,7 @@ app.get('/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/conversations', conversationRoutes);
+app.use('/api/billing', billingRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

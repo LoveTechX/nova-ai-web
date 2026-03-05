@@ -86,6 +86,24 @@ function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+class StreamCancelledError extends Error {
+    constructor(message = 'Stream cancelled') {
+        super(message);
+        this.name = 'StreamCancelledError';
+        this.code = 'STREAM_CANCELLED';
+    }
+}
+
+function isCancelledError(error) {
+    return error?.code === 'STREAM_CANCELLED' || error?.name === 'AbortError' || error?.name === 'CanceledError';
+}
+
+function throwIfAborted(abortSignal) {
+    if (abortSignal?.aborted) {
+        throw new StreamCancelledError();
+    }
+}
+
 /**
  * Send a chat message to the AI provider
  */
@@ -152,8 +170,10 @@ export async function sendChatMessage({ message, conversationId, provider, model
 /**
  * Stream chat message (placeholder for SSE implementation)
  */
-export async function streamChatMessage({ message, conversationId, provider, model, userId, onChunk, onComplete, onError }) {
+export async function streamChatMessage({ message, conversationId, provider, model, userId, abortSignal, onChunk, onComplete, onCancelled, onError }) {
     try {
+        throwIfAborted(abortSignal);
+
         const selectedProvider = provider || process.env.DEFAULT_AI_PROVIDER || 'openai';
         const aiProvider = AI_PROVIDERS[selectedProvider];
 
@@ -183,11 +203,20 @@ export async function streamChatMessage({ message, conversationId, provider, mod
             };
             const response = await axios.post(aiProvider.apiUrl, requestBody, {
                 headers: aiProvider.getHeaders(),
-                responseType: 'stream'
+                responseType: 'stream',
+                signal: abortSignal
             });
+
+            if (abortSignal) {
+                abortSignal.addEventListener('abort', () => {
+                    response.data.destroy(new StreamCancelledError());
+                }, { once: true });
+            }
 
             let streamBuffer = '';
             for await (const rawChunk of response.data) {
+                throwIfAborted(abortSignal);
+
                 streamBuffer += rawChunk.toString('utf8');
                 const parts = streamBuffer.split('\n');
                 streamBuffer = parts.pop() || '';
@@ -223,11 +252,20 @@ export async function streamChatMessage({ message, conversationId, provider, mod
             };
             const response = await axios.post(aiProvider.apiUrl, requestBody, {
                 headers: aiProvider.getHeaders(),
-                responseType: 'stream'
+                responseType: 'stream',
+                signal: abortSignal
             });
+
+            if (abortSignal) {
+                abortSignal.addEventListener('abort', () => {
+                    response.data.destroy(new StreamCancelledError());
+                }, { once: true });
+            }
 
             let streamBuffer = '';
             for await (const rawChunk of response.data) {
+                throwIfAborted(abortSignal);
+
                 streamBuffer += rawChunk.toString('utf8');
                 const parts = streamBuffer.split('\n');
                 streamBuffer = parts.pop() || '';
@@ -260,11 +298,16 @@ export async function streamChatMessage({ message, conversationId, provider, mod
             // Google: fallback to full response then emit tokenized chunks.
             const requestBody = aiProvider.formatRequest(message, conversationHistory, model);
             const apiUrl = aiProvider.getApiUrl ? aiProvider.getApiUrl() : aiProvider.apiUrl;
-            const response = await axios.post(apiUrl, requestBody, { headers: aiProvider.getHeaders() });
+            const response = await axios.post(apiUrl, requestBody, {
+                headers: aiProvider.getHeaders(),
+                signal: abortSignal
+            });
             const parsed = aiProvider.parseResponse(response.data);
             const tokens = parsed.message.split(/(\s+)/).filter(Boolean);
 
             for (const token of tokens) {
+                throwIfAborted(abortSignal);
+
                 fullText += token;
                 onChunk({
                     content: token,
@@ -273,6 +316,8 @@ export async function streamChatMessage({ message, conversationId, provider, mod
                 await delay(20);
             }
         }
+
+        throwIfAborted(abortSignal);
 
         await saveMessageToConversation({
             conversationId: activeConversationId,
@@ -300,6 +345,11 @@ export async function streamChatMessage({ message, conversationId, provider, mod
             timestamp: new Date().toISOString()
         });
     } catch (error) {
+        if (isCancelledError(error)) {
+            onCancelled?.();
+            return;
+        }
+
         onError(error);
     }
 }
